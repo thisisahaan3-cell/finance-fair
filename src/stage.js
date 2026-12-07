@@ -71,6 +71,11 @@ export function initStage() {
     key.shadow.bias = -0.0005;
     scene.add(key);
 
+    // Warm rim light from behind: gives brass and wood a lit edge against the background.
+    const rim = new THREE.DirectionalLight(0xffc27a, 2.2);
+    rim.position.set(-2.2, 1.8, -2.6);
+    scene.add(rim);
+
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(6, 6),
       new THREE.ShadowMaterial({ opacity: cfg.shadow })
@@ -79,13 +84,15 @@ export function initStage() {
     ground.receiveShadow = true;
     scene.add(ground);
 
-    return { el, cfg, scene, camera, pivot, model: null, loading: false, visible: false, fade: 0, bottom: 0 };
+    return { el, cfg, scene, camera, pivot, model: null, loading: false, visible: false, fade: 0, drag: 0, vel: 0, dragging: false };
   });
 
+  // Start every download the moment the page opens, all in parallel.
   function load(view) {
     if (view.loading) return;
     view.loading = true;
-    loader.load(view.cfg.url, (gltf) => {
+    const gltfReady = loader.loadAsync(view.cfg.url);
+    Promise.all([gltfReady, envReady]).then(async ([gltf]) => {
       const model = gltf.scene;
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
@@ -103,24 +110,48 @@ export function initStage() {
           }
           if (m.transparent) o.castShadow = false;
           m.envMapIntensity = 1.0;
+          for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
+            if (m[k]) m[k].anisotropy = renderer.capabilities.getMaxAnisotropy();
+          }
         });
       });
       view.pivot.add(model);
-      view.model = model;
       view.size = size.multiplyScalar(s);
+      // Upload textures and compile shaders before the first frame, so nothing hitches on scroll.
+      try { await renderer.compileAsync(view.scene, view.camera); } catch (e) { /* older drivers */ }
+      view.model = model;
       view.el.classList.add('is-live');
-    });
+    }).catch(() => { /* still image stays in place */ });
   }
+  views.forEach(load);
 
-  // Load models as their exhibits approach the viewport.
+  // Only draw exhibits that are on screen.
   const io = new IntersectionObserver((entries) => {
     entries.forEach((en) => {
       const v = views.find((x) => x.el === en.target);
       v.visible = en.isIntersecting;
-      if (en.isIntersecting) envReady.then(() => load(v));
     });
-  }, { rootMargin: '60% 0px 60% 0px' });
+  }, { rootMargin: '20% 0px 20% 0px' });
   views.forEach((v) => io.observe(v.el));
+
+  // Drag to turn, with momentum.
+  views.forEach((v) => {
+    let lastX = 0, lastT = 0;
+    v.el.addEventListener('pointerdown', (e) => {
+      v.dragging = true; lastX = e.clientX; lastT = performance.now();
+      v.el.setPointerCapture(e.pointerId); v.el.classList.add('is-dragging');
+    });
+    v.el.addEventListener('pointermove', (e) => {
+      if (!v.dragging) return;
+      const dx = e.clientX - lastX; const now = performance.now();
+      const d = dx * 0.012;
+      v.drag += d; v.vel = d / Math.max(1, now - lastT) * 16;
+      lastX = e.clientX; lastT = now;
+    });
+    const end = () => { v.dragging = false; v.el.classList.remove('is-dragging'); };
+    v.el.addEventListener('pointerup', end);
+    v.el.addEventListener('pointercancel', end);
+  });
 
   let W = 0, H = 0;
   function resize() {
@@ -162,7 +193,8 @@ export function initStage() {
     const mid = rect.top + rect.height / 2;
     const prog = (mid - H / 2) / (H / 2 + rect.height / 2);
     const spin = reduced ? 0 : t * cfg.spin;
-    pivot.rotation.y = cfg.yaw + spin - prog * 0.9;
+    if (!view.dragging) { view.drag += view.vel; view.vel *= 0.94; }
+    pivot.rotation.y = cfg.yaw + spin - prog * 0.9 + view.drag;
     if (!reduced && view.el.dataset.exhibit === 'kalash') {
       pivot.position.y = Math.sin(t * 0.9) * 0.012;
     }

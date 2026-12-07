@@ -261,7 +261,16 @@ html, body { overflow-x: clip; }
 .examples li::before { content: "—"; position: absolute; left: 0; color: var(--sindoor); }
 
 /* exhibits (3D viewports) */
-.exhibit { position: relative; }
+.exhibit { position: relative; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.exhibit.is-dragging { cursor: grabbing; }
+.exhibit::before {
+  content: "Drag to turn"; position: absolute; left: 0; top: 0; z-index: 1;
+  font: 400 10.5px/1 var(--f-mono); text-transform: uppercase; letter-spacing: 0.1em; color: #9b8f74;
+  opacity: 0; transition: opacity .4s;
+}
+.exhibit.is-live::before { opacity: 1; }
+.exhibit--hero::before { top: auto; bottom: 0; left: auto; right: 0; color: #7f7864; }
+.exhibit--hero::after { right: auto; left: 0; }
 .exhibit--side { min-height: 460px; height: 100%; }
 .exhibit--small { min-height: 300px; }
 .exhibit__still {
